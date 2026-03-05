@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Proff Metronom</title>
+    <style>
+        :root {
+            --primary: #ff4757;
+            --bg: #2f3542;
+            --text: #ffffff;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        .metronome-container {
+            background: #3f4452;
+            padding: 2rem;
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            text-align: center;
+            width: 320px;
+        }
+
+        h1 { margin-bottom: 1.5rem; font-weight: 300; }
+
+        .bpm-display {
+            font-size: 4rem;
+            font-weight: bold;
+            color: var(--primary);
+            margin: 0;
+        }
+
+        .controls {
+            margin: 20px 0;
+        }
+
+        input[type=range] {
+            width: 100%;
+            margin: 20px 0;
+            accent-color: var(--primary);
+        }
+
+        select {
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            background: #2f3542;
+            color: white;
+            border: 1px solid #57606f;
+            font-size: 1rem;
+            margin-bottom: 20px;
+        }
+
+        button {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            border: none;
+            background: var(--primary);
+            color: white;
+            font-size: 1.2rem;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+
+        button:active { transform: scale(0.95); }
+        
+        .visual-indicator {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 20px;
+            height: 15px;
+        }
+
+        .dot {
+            width: 15px;
+            height: 15px;
+            background: #57606f;
+            border-radius: 50%;
+            transition: background 0.1s;
+        }
+
+        .dot.active { background: var(--primary); box-shadow: 0 0 10px var(--primary); }
+    </style>
+</head>
+<body>
+
+<div class="metronome-container">
+    <h1>Metronom</h1>
+    <p class="bpm-display" id="bpmValue">120</p>
+    <p>BPM</p>
+
+    <input type="range" id="bpmSlider" min="40" max="220" value="120">
+
+    <div class="controls">
+        <label for="timeSignature">Taktart:</label>
+        <select id="timeSignature">
+            <option value="4">4/4 Takt (Bjelle på 1)</option>
+            <option value="3">3/4 Takt (Bjelle på 1)</option>
+            <option value="2">2/2 Takt (Bjelle på 1)</option>
+        </select>
+    </div>
+
+    <button id="startStopBtn">START</button>
+
+    <div class="visual-indicator" id="dotsContainer"></div>
+</div>
+
+<script>
+    // Audio Context oppsett
+    let audioCtx = null;
+    let isRunning = false;
+    let tempo = 120;
+    let beatsPerMeasure = 4;
+    let currentBeat = 0;
+    let nextNoteTime = 0.0;
+    const lookahead = 25.0; // Hvor ofte vi sjekker for nye noter (ms)
+    const scheduleAheadTime = 0.1; // Hvor langt frem i tid vi planlegger (s)
+    let timerID = null;
+
+    const bpmSlider = document.getElementById('bpmSlider');
+    const bpmDisplay = document.getElementById('bpmValue');
+    const startStopBtn = document.getElementById('startStopBtn');
+    const timeSelect = document.getElementById('timeSignature');
+    const dotsContainer = document.getElementById('dotsContainer');
+
+    // Funksjon for å lage lyden
+    function playClick(time, isAccent) {
+        const osc = audioCtx.createOscillator();
+        const envelope = audioCtx.createGain();
+
+        // Bjelle-lyd (høy pitch) eller vanlig klikk
+        osc.frequency.value = isAccent ? 1000 : 500;
+        
+        envelope.gain.valuesize = 1;
+        envelope.gain.exponentialRampToValueAtTime(1, time);
+        envelope.gain.exponentialRampToValueAtTime(0.001, time + 0.1);
+
+        osc.connect(envelope);
+        envelope.connect(audioCtx.destination);
+
+        osc.start(time);
+        osc.stop(time + 0.1);
+    }
+
+    function scheduler() {
+        while (nextNoteTime < audioCtx.currentTime + scheduleAheadTime) {
+            scheduleNote(currentBeat, nextNoteTime);
+            advanceNote();
+        }
+        timerID = setTimeout(scheduler, lookahead);
+    }
+
+    function scheduleNote(beat, time) {
+        const isAccent = (beat === 0);
+        playClick(time, isAccent);
+        
+        // Oppdater det visuelle synkront med lyden
+        setTimeout(() => {
+            updateVisuals(beat);
+        }, (time - audioCtx.currentTime) * 1000);
+    }
+
+    function advanceNote() {
+        const secondsPerBeat = 60.0 / tempo;
+        nextNoteTime += secondsPerBeat;
+        currentBeat = (currentBeat + 1) % beatsPerMeasure;
+    }
+
+    function updateVisuals(beat) {
+        const dots = document.querySelectorAll('.dot');
+        dots.forEach((dot, idx) => {
+            dot.classList.toggle('active', idx === beat);
+        });
+    }
+
+    function createDots() {
+        dotsContainer.innerHTML = '';
+        for (let i = 0; i < beatsPerMeasure; i++) {
+            const dot = document.createElement('div');
+            dot.classList.add('dot');
+            dotsContainer.appendChild(dot);
+        }
+    }
+
+    function toggleMetronome() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        isRunning = !isRunning;
+
+        if (isRunning) {
+            currentBeat = 0;
+            nextNoteTime = audioCtx.currentTime + 0.05;
+            startStopBtn.textContent = 'STOPP';
+            startStopBtn.style.background = '#57606f';
+            scheduler();
+        } else {
+            startStopBtn.textContent = 'START';
+            startStopBtn.style.background = '#ff4757';
+            clearTimeout(timerID);
+        }
+    }
+
+    // Event Listeners
+    bpmSlider.addEventListener('input', (e) => {
+        tempo = e.target.value;
+        bpmDisplay.textContent = tempo;
+    });
+
+    timeSelect.addEventListener('change', (e) => {
+        beatsPerMeasure = parseInt(e.target.value);
+        currentBeat = 0;
+        createDots();
+    });
+
+    startStopBtn.addEventListener('click', toggleMetronome);
+
+    // Initialiser prikker
+    createDots();
+</script>
+
+</body>
+</html>
